@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Self Tube</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <nav>
+            <h1>Self-Tube</h1>
+            <div>
+                <a href="index.html" class="nav-button">Ana Sayfa</a>
+                <span id="adminControls">
+                    <a href="video-upload.html" class="nav-button" id="uploadButton" style="display: none;">Video Yükle</a>
+                    <a href="login.html" class="nav-button" id="loginButton">Admin Girişi</a>
+                    <button onclick="logout()" class="nav-button" id="logoutButton" style="display: none;">Çıkış Yap</button>
+                </span>
+            </div>
+        </nav>
+    </header>
+
+    <main>
+        <div class="content-container">
+            <!-- Video izleme modu -->
+            <div id="watchMode" class="watch-mode" style="display: none;">
+                <div class="watch-layout">
+                    <!-- Sol taraf - Ana video -->
+                    <div class="primary-content">
+                        <div class="video-player-large">
+                            <video id="mainVideo" controls>
+                                <source src="" type="">
+                                Tarayıcınız video etiketini desteklemiyor.
+                            </video>
+                        </div>
+                        <div class="video-info-large">
+                            <h1 id="mainVideoTitle"></h1>
+                            <div class="video-meta">
+                                <span id="mainVideoDate"></span>
+                            </div>
+                            <div class="video-description">
+                                <p id="mainVideoDescription"></p>
+                            </div>
+                        </div>
+                    </div>
+                    <!-- Sağ taraf - Diğer videolar -->
+                    <div class="secondary-content">
+                        <h3>Diğer Videolar</h3>
+                        <div id="sideVideoList" class="side-video-list">
+                            <!-- Yan videolar burada listelenecek -->
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Ana sayfa video grid'i -->
+            <div id="homeMode">
+                <div class="video-grid-container" id="videoContainer">
+                    <!-- Videolar burada dinamik olarak listelenecek -->
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        <div class="footer-content">
+            <div class="footer-section">
+                <h3>Hakkımızda</h3>
+                <p>Self Tube, video paylaşım platformudur. Sizin için en iyi video deneyimini sunmayı hedefliyoruz.</p>
+            </div>
+            <div class="footer-section">
+                <h3>Hızlı Bağlantılar</h3>
+                <ul>
+                    <li><a href="index.html">Ana Sayfa</a></li>
+                    <li><a href="login.html">Admin Girişi</a></li>
+                </ul>
+            </div>
+            <div class="footer-section">
+                <h3>İletişim</h3>
+                <ul>
+                    <li>Email: info@selftube.com</li>
+                    <li>Tel: +90 123 456 7890</li>
+                    <li>Adres: Teknoloji Caddesi No:1</li>
+                </ul>
+            </div>
+        </div>
+        <div class="footer-bottom">
+            <p>&copy; 2025 Self Tube. Tüm hakları saklıdır.</p>
+        </div>
+    </footer>
+
+    <script>
+        let db;
+        const dbName = 'SelfTubeDB';
+        const dbVersion = 1;
+
+        // IndexedDB başlatma
+        function initDB() {
+            return new Promise((resolve, reject) => {
+                const request = indexedDB.open(dbName, dbVersion);
+                
+                request.onerror = () => reject(request.error);
+                request.onsuccess = () => {
+                    db = request.result;
+                    resolve(db);
+                };
+                
+                request.onupgradeneeded = (event) => {
+                    db = event.target.result;
+                    if (!db.objectStoreNames.contains('videos')) {
+                        const store = db.createObjectStore('videos', { keyPath: 'id', autoIncrement: true });
+                        store.createIndex('uploadDate', 'uploadDate', { unique: false });
+                        store.createIndex('viewCount', 'viewCount', { unique: false });
+                    }
+                };
+            });
+        }
+
+        // Tüm videoları getirme
+        function getAllVideos() {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(['videos'], 'readonly');
+                const store = transaction.objectStore('videos');
+                const request = store.getAll();
+                
+                request.onsuccess = () => {
+                    // Mevcut videolara viewCount alanı ekle (backward compatibility)
+                    const videos = request.result.map(video => ({
+                        ...video,
+                        viewCount: video.viewCount || 0
+                    }));
+                    resolve(videos);
+                };
+                request.onerror = () => reject(request.error);
+            });
+        }
+
+        // Görüntülenme sayısını artırma
+        function incrementViewCount(videoId) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(['videos'], 'readwrite');
+                const store = transaction.objectStore('videos');
+                const getRequest = store.get(videoId);
+                
+                getRequest.onsuccess = () => {
+                    const video = getRequest.result;
+                    if (video) {
+                        video.viewCount = (video.viewCount || 0) + 1;
+                        const updateRequest = store.put(video);
+                        updateRequest.onsuccess = () => resolve(video.viewCount);
+                        updateRequest.onerror = () => reject(updateRequest.error);
+                    } else {
+                        reject(new Error('Video bulunamadı'));
+                    }
+                };
+                getRequest.onerror = () => reject(getRequest.error);
+            });
+        }
+
+        // Videoları görüntüleme fonksiyonu
+        async function displayVideos(selectedVideoId = null) {
+            const videoContainer = document.getElementById('videoContainer');
+            const watchMode = document.getElementById('watchMode');
+            const homeMode = document.getElementById('homeMode');
+            
+            try {
+                if (!db) {
+                    await initDB();
+                }
+                
+                const videos = await getAllVideos();
+                
+                // Video URL'lerini oluştur
+                const videosWithUrls = videos.map(video => {
+                    const blob = new Blob([video.videoData], { type: video.type });
+                    const url = URL.createObjectURL(blob);
+                    return { ...video, url };
+                });
+            
+                if (videosWithUrls.length === 0) {
+                videoContainer.innerHTML = `
+                    <div class="no-videos">
+                        <h2>Henüz video yüklenmemiş</h2>
+                        <p>Yüklenen videolar burada görüntülenecektir.</p>
+                    </div>
+                `;
+                watchMode.style.display = 'none';
+                homeMode.style.display = 'block';
+                return;
+            }
+            
+                // Videoları tarihe göre sırala (en yeni en üstte)
+                videosWithUrls.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
+
+                // Seçili video varsa izleme modunu göster
+                if (selectedVideoId !== null) {
+                    const selectedVideo = videosWithUrls[selectedVideoId];
+                const mainVideo = document.getElementById('mainVideo');
+                const sideVideoList = document.getElementById('sideVideoList');
+                
+                // Ana videoyu ayarla
+                mainVideo.src = selectedVideo.url;
+                mainVideo.type = selectedVideo.type;
+                document.getElementById('mainVideoTitle').textContent = selectedVideo.title;
+                document.getElementById('mainVideoDate').textContent = `Yüklenme: ${new Date(selectedVideo.uploadDate).toLocaleString('tr-TR')}`;
+                document.getElementById('mainVideoDescription').textContent = selectedVideo.description;
+                
+                // Video oynatıldığında görüntülenme sayısını artır
+                mainVideo.removeEventListener('play', mainVideo.viewCountHandler); // Önceki listener'ı kaldır
+                mainVideo.viewCountHandler = async function() {
+                    try {
+                        await incrementViewCount(selectedVideo.id);
+                        console.log(`Video ${selectedVideo.id} için görüntülenme sayısı artırıldı`);
+                    } catch (error) {
+                        console.error('Görüntülenme sayısı artırılırken hata:', error);
+                    }
+                };
+                mainVideo.addEventListener('play', mainVideo.viewCountHandler);
+                
+                    // Yan panel videolarını listele
+                    sideVideoList.innerHTML = videosWithUrls
+                        .filter((_, index) => index !== selectedVideoId) // Seçili videoyu listeden çıkar
+                        .map((video, index) => `
+                        <div class="side-video-item" onclick="displayVideos(${index < selectedVideoId ? index : index + 1})">
+                            <div class="side-video-thumbnail">
+                                <video preload="metadata">
+                                    <source src="${video.url}" type="${video.type || 'video/mp4'}">
+                                </video>
+                            </div>
+                            <div class="side-video-info">
+                                <h4>${video.title}</h4>
+                                <div class="side-video-meta">
+                                    <span>Yüklenme: ${new Date(video.uploadDate).toLocaleString('tr-TR')}</span>
+                                </div>
+                            </div>
+                        </div>
+                    `).join('');
+                
+                // İzleme modunu göster
+                watchMode.style.display = 'block';
+                homeMode.style.display = 'none';
+                
+                // Sayfanın en üstüne kaydır
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else {
+                // Ana sayfa grid görünümü
+                watchMode.style.display = 'none';
+                homeMode.style.display = 'block';
+                
+                    videoContainer.innerHTML = `
+                        <div class="video-grid">
+                            ${videosWithUrls.map((video, index) => {
+                            // Video süresini al (varsayılan olarak "00:00" kullan)
+                            const duration = video.duration || "00:00";
+                            const shortDesc = video.description.length > 80 ? 
+                                video.description.substring(0, 80) + '...' : 
+                                video.description;
+                            
+                            return `
+                            <div class="video-card" onclick="displayVideos(${index})">
+                                <div class="video-thumbnail">
+                                    ${video.thumbnail ? 
+                                        `<img src="${video.thumbnail}" alt="${video.title}" style="width: 100%; height: 100%; object-fit: cover; position: absolute; top: 0; left: 0;">
+                                         <span class="video-duration">${duration}</span>` 
+                                        : 
+                                        `<video preload="metadata" poster="${video.thumbnail || ''}">
+                                            <source src="${video.url}" type="${video.type || 'video/mp4'}">
+                                        </video>
+                                        <span class="video-duration">${duration}</span>`
+                                    }
+                                </div>
+                                <div class="video-info">
+                                    <h3 class="video-title">${video.title}</h3>
+                                    <div class="video-meta">
+                                        <span class="video-views">${video.viewCount || 0} görüntüleme</span>
+                                        <span class="video-date">${formatDate(new Date(video.uploadDate))}</span>
+                                    </div>
+                                    <p class="video-desc">${shortDesc}</p>
+                                </div>
+                            </div>
+                            `}).join('')}
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                console.error('Video yükleme hatası:', error);
+                videoContainer.innerHTML = `
+                    <div class="no-videos">
+                        <h2>Videolar yüklenirken bir hata oluştu</h2>
+                        <p>Lütfen sayfayı yenileyin.</p>
+                    </div>
+                `;
+            }
+        }
+                
+        function formatDate(date) {
+                    const now = new Date();
+                    const diff = now - date;
+                    const seconds = Math.floor(diff / 1000);
+                    const minutes = Math.floor(seconds / 60);
+                    const hours = Math.floor(minutes / 60);
+                    const days = Math.floor(hours / 24);
+                    
+                    if (days > 365) {
+                        return Math.floor(days / 365) + ' yıl önce';
+                    } else if (days > 30) {
+                        return Math.floor(days / 30) + ' ay önce';
+                    } else if (days > 0) {
+                        return days + ' gün önce';
+                    } else if (hours > 0) {
+                        return hours + ' saat önce';
+                    } else if (minutes > 0) {
+                        return minutes + ' dakika önce';
+                    } else {
+                        return 'Az önce';
+                    }
+                }
+
+        // Admin durumunu kontrol et
+        function checkAdminStatus() {
+            const isAdmin = localStorage.getItem('isAdmin');
+            const loginButton = document.getElementById('loginButton');
+            const logoutButton = document.getElementById('logoutButton');
+            const uploadButton = document.getElementById('uploadButton');
+
+            if (isAdmin === 'true') {
+                loginButton.style.display = 'none';
+                logoutButton.style.display = 'inline-block';
+                uploadButton.style.display = 'inline-block';
+            } else {
+                loginButton.style.display = 'inline-block';
+                logoutButton.style.display = 'none';
+                uploadButton.style.display = 'none';
+            }
+        }
+
+        // Çıkış yapma fonksiyonu
+        function logout() {
+            localStorage.removeItem('isAdmin');
+            window.location.reload();
+        }
+
+        // Sayfa yüklendiğinde videoları göster ve admin durumunu kontrol et
+        window.onload = async function() {
+            await initDB();
+            await displayVideos();
+            checkAdminStatus();
+        };
+    </script>
+</body>
+</html>

@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Yükleme - Self Tube</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <nav>
+            <h1>Self-Tube</h1>
+            <div>
+                <a href="index.html" class="nav-button">Ana Sayfa</a>
+                <span id="adminControls">
+                    <a href="video-upload.html" class="nav-button" id="uploadButton">Video Yükle</a>
+                    <a href="login.html" class="nav-button" id="loginButton">Admin Girişi</a>
+                    <button onclick="logout()" class="nav-button" id="logoutButton" style="display: none;">Çıkış Yap</button>
+                </span>
+            </div>
+        </nav>
+    </header>
+
+    <main>
+        <div class="upload-container">
+            <h2>Video Yükleme</h2>
+            <form id="uploadForm">
+                <div class="form-group">
+                    <label for="title">Video Başlığı</label>
+                    <input type="text" id="title" required>
+                </div>
+                <div class="form-group">
+                    <label for="description">Açıklama</label>
+                    <textarea id="description" rows="4" required></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="video">Video Dosyaları (Birden fazla video seçebilirsiniz)</label>
+                    <input type="file" id="video" accept="video/*" multiple required>
+                    <small class="help-text">Not: Her video için maksimum boyut 50MB'dır.</small>
+                </div>
+                <div class="upload-progress" id="uploadProgress" style="display: none;">
+                    <div class="progress-info">
+                        <span id="currentFileInfo">Yükleniyor... (1/3)</span>
+                        <span id="currentFileName"></span>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div class="progress-bar" id="progressBar"></div>
+                    </div>
+                </div>
+                <div class="button-group">
+                    <button type="submit" id="uploadButton">Videoları Yükle</button>
+                </div>
+                <div id="successMessage" class="success-message">
+                    Videolar başarıyla yüklendi! Yeni videolar yükleyebilir veya ana sayfaya dönebilirsiniz.
+                </div>
+            </form>
+
+            <div id="videoList" class="video-list">
+                <h3>Yüklenen Videolar</h3>
+                <!-- Videolar burada listelenecek -->
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        <div class="footer-content">
+            <div class="footer-section">
+                <h3>Hakkımızda</h3>
+                <p>Self Tube, video paylaşım platformudur. Sizin için en iyi video deneyimini sunmayı hedefliyoruz.</p>
+            </div>
+            <div class="footer-section">
+                <h3>Hızlı Bağlantılar</h3>
+                <ul>
+                    <li><a href="index.html">Ana Sayfa</a></li>
+                    <li><a href="login.html">Admin Girişi</a></li>
+                </ul>
+            </div>
+            <div class="footer-section">
+                <h3>İletişim</h3>
+                <ul>
+                    <li>Email: info@selftube.com</li>
+                    <li>Tel: +90 123 456 7890</li>
+                    <li>Adres: Teknoloji Caddesi No:1</li>
+                </ul>
+            </div>
+        </div>
+        <div class="footer-bottom">
+            <p>&copy; 2025 Self Tube. Tüm hakları saklıdır.</p>
+        </div>
+    </footer>
+
+    <script>
+        // IndexedDB setup
+        let db;
+        const dbName = 'SelfTubeDB';
+        const dbVersion = 1;
+
+        // IndexedDB başlatma
+        function initDB() {
+            return new Promise((resolve, reject) => {
+                const request = indexedDB.open(dbName, dbVersion);
+                
+                request.onerror = () => reject(request.error);
+                request.onsuccess = () => {
+                    db = request.result;
+                    resolve(db);
+                };
+                
+                request.onupgradeneeded = (event) => {
+                    db = event.target.result;
+                    if (!db.objectStoreNames.contains('videos')) {
+                        const store = db.createObjectStore('videos', { keyPath: 'id', autoIncrement: true });
+                        store.createIndex('uploadDate', 'uploadDate', { unique: false });
+                    }
+                };
+            });
+        }
+
+        // Video thumbnail oluşturma fonksiyonu
+        function createVideoThumbnail(videoFile) {
+            return new Promise((resolve, reject) => {
+                const video = document.createElement('video');
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                
+                video.addEventListener('loadedmetadata', () => {
+                    // Canvas boyutlarını ayarla (4:3 aspect ratio)
+                    canvas.width = 320;
+                    canvas.height = 240;
+                    
+                    // Video'nun ilk frame'ini yakalamak için zaman ayarla
+                    video.currentTime = 1; // 1 saniye
+                });
+                
+                video.addEventListener('seeked', () => {
+                    try {
+                        // Video frame'ini canvas'a çiz
+                        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                        
+                        // Canvas'ı blob'a çevir
+                        canvas.toBlob((blob) => {
+                            if (blob) {
+                                const reader = new FileReader();
+                                reader.onload = () => resolve(reader.result);
+                                reader.onerror = () => reject(new Error('Thumbnail oluşturulamadı'));
+                                reader.readAsDataURL(blob);
+                            } else {
+                                reject(new Error('Canvas blob oluşturulamadı'));
+                            }
+                        }, 'image/jpeg', 0.8);
+                    } catch (error) {
+                        reject(error);
+                    }
+                });
+                
+                video.addEventListener('error', () => {
+                    reject(new Error('Video yüklenirken hata oluştu'));
+                });
+                
+                // Video dosyasını yükle
+                const videoUrl = URL.createObjectURL(videoFile);
+                video.src = videoUrl;
+                video.load();
+            });
+        }
+
+        // Video süresini alma fonksiyonu
+        function getVideoDuration(videoFile) {
+            return new Promise((resolve) => {
+                const video = document.createElement('video');
+                
+                video.addEventListener('loadedmetadata', () => {
+                    const duration = video.duration;
+                    const minutes = Math.floor(duration / 60);
+                    const seconds = Math.floor(duration % 60);
+                    const formattedDuration = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+                    resolve(formattedDuration);
+                    URL.revokeObjectURL(video.src);
+                });
+                
+                video.addEventListener('error', () => {
+                    resolve('00:00');
+                });
+                
+                video.src = URL.createObjectURL(videoFile);
+                video.load();
+            });
+        }
+
+        // Video kaydetme fonksiyonu
+        function saveVideoToDB(videoData) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(['videos'], 'readwrite');
+                const store = transaction.objectStore('videos');
+                const request = store.add(videoData);
+                
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+        }
+
+        // Tüm videoları getirme
+        function getAllVideos() {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(['videos'], 'readonly');
+                const store = transaction.objectStore('videos');
+                const request = store.getAll();
+                
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+        }
+
+        // Video silme fonksiyonu
+        function deleteVideoFromDB(id) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(['videos'], 'readwrite');
+                const store = transaction.objectStore('videos');
+                const request = store.delete(id);
+                
+                request.onsuccess = () => resolve();
+                request.onerror = () => reject(request.error);
+            });
+        }
+
+        // Admin kontrolü
+        if (!localStorage.getItem('isAdmin')) {
+            window.location.href = 'login.html';
+        }
+
+        // Video yükleme işlemi
+        document.getElementById('uploadForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const title = document.getElementById('title').value;
+            const description = document.getElementById('description').value;
+            const videoFiles = document.getElementById('video').files;
+            const uploadButton = document.getElementById('uploadButton');
+            const uploadProgress = document.getElementById('uploadProgress');
+            const progressBar = document.getElementById('progressBar');
+            const currentFileInfo = document.getElementById('currentFileInfo');
+            const currentFileName = document.getElementById('currentFileName');
+
+            if (videoFiles.length === 0) {
+                alert('Lütfen en az bir video dosyası seçin!');
+                return;
+            }
+
+            // Dosya boyutu kontrolü
+            const maxSize = 500 * 1024 * 1024; // 500MB
+            for (let i = 0; i < videoFiles.length; i++) {
+                if (videoFiles[i].size > maxSize) {
+                    alert(`"${videoFiles[i].name}" dosyası çok büyük! Maksimum 50MB boyutunda video yükleyebilirsiniz.`);
+                    return;
+                }
+            }
+
+            uploadButton.disabled = true;
+            uploadProgress.style.display = 'block';
+            
+            try {
+                // IndexedDB bağlantısını kontrol et
+                if (!db) {
+                    await initDB();
+                }
+
+                for (let i = 0; i < videoFiles.length; i++) {
+                    const videoFile = videoFiles[i];
+                    currentFileInfo.textContent = `İşleniyor... (${i + 1}/${videoFiles.length})`;
+                    currentFileName.textContent = videoFile.name;
+                    progressBar.style.width = '0%';
+
+                    // Video dosyasını ArrayBuffer olarak oku
+                    const videoBuffer = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(reader.result);
+                        reader.onerror = () => reject(new Error('Video dosyası okunamadı'));
+                        reader.onprogress = (event) => {
+                            if (event.lengthComputable) {
+                                const percent = (event.loaded / event.total) * 30; // İlk %30
+                                progressBar.style.width = percent + '%';
+                            }
+                        };
+                        reader.readAsArrayBuffer(videoFile);
+                    });
+
+                    // Thumbnail oluştur
+                    currentFileInfo.textContent = `Thumbnail oluşturuluyor... (${i + 1}/${videoFiles.length})`;
+                    progressBar.style.width = '40%';
+                    
+                    let thumbnail = null;
+                    try {
+                        thumbnail = await createVideoThumbnail(videoFile);
+                    } catch (error) {
+                        console.warn('Thumbnail oluşturulamadı:', error);
+                    }
+
+                    // Video süresini al
+                    currentFileInfo.textContent = `Video analiz ediliyor... (${i + 1}/${videoFiles.length})`;
+                    progressBar.style.width = '70%';
+                    
+                    const duration = await getVideoDuration(videoFile);
+
+                    // Video bilgilerini sakla
+                    currentFileInfo.textContent = `Kaydediliyor... (${i + 1}/${videoFiles.length})`;
+                    progressBar.style.width = '90%';
+                    
+                    const videoInfo = {
+                        title: videoFiles.length === 1 ? title : `${title} - ${i + 1}`,
+                        description: videoFiles.length === 1 ? description : `${description} (Video ${i + 1})`,
+                        videoData: videoBuffer,
+                        type: videoFile.type,
+                        uploadDate: new Date().toISOString(),
+                        fileName: videoFile.name,
+                        size: videoFile.size,
+                        thumbnail: thumbnail,
+                        duration: duration
+                    };
+
+                    try {
+                        await saveVideoToDB(videoInfo);
+                        progressBar.style.width = '100%';
+                    } catch (error) {
+                        console.error('Video kaydetme hatası:', error);
+                        alert(`Video kaydedilirken hata oluştu: ${error.message}`);
+                        throw error;
+                    }
+                }
+
+                // Form alanlarını temizle
+                e.target.reset();
+                
+                // Başarı mesajını göster
+                const successMessage = document.getElementById('successMessage');
+                successMessage.style.display = 'block';
+                
+                // Video listesini güncelle
+                displayVideos();
+
+            } catch (error) {
+                console.error('Video yükleme hatası:', error);
+                alert(`Video yüklenirken bir hata oluştu: ${error.message}`);
+            } finally {
+                uploadButton.disabled = false;
+                uploadProgress.style.display = 'none';
+            }
+        });
+
+
+        // Videoları görüntüleme fonksiyonu
+        async function displayVideos() {
+            const videoList = document.getElementById('videoList');
+            
+            try {
+                if (!db) {
+                    await initDB();
+                }
+                
+                const videos = await getAllVideos();
+                
+                if (videos.length === 0) {
+                    videoList.innerHTML = `
+                        <h3>Yüklenen Videolar</h3>
+                        <p style="text-align: center; color: #666; margin-top: 20px;">Henüz video yüklenmemiş.</p>
+                    `;
+                    return;
+                }
+
+                // Videoları tarihe göre sırala (en yeni en üstte)
+                videos.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
+
+                videoList.innerHTML = `
+                    <h3>Yüklenen Videolar (${videos.length})</h3>
+                    <div class="video-grid">
+                        ${videos.map((video, index) => {
+                            // ArrayBuffer'ı Blob'a çevir ve URL oluştur
+                            const blob = new Blob([video.videoData], { type: video.type });
+                            const videoUrl = URL.createObjectURL(blob);
+                            
+                            return `
+                                <div class="video-item">
+                                    <div class="video-header">
+                                        <h4>${video.title}</h4>
+                                        <small>Yüklenme: ${new Date(video.uploadDate).toLocaleString('tr-TR')}</small>
+                                        <small>Boyut: ${(video.size / (1024 * 1024)).toFixed(2)} MB</small>
+                                        ${video.duration ? `<small>Süre: ${video.duration}</small>` : ''}
+                                    </div>
+                                    <div class="video-thumbnail-container">
+                                        ${video.thumbnail ? 
+                                            `<img src="${video.thumbnail}" alt="Video Thumbnail" class="video-thumbnail-img" onclick="playVideo('${videoUrl}', '${video.type}')">
+                                             <div class="play-button-overlay" onclick="playVideo('${videoUrl}', '${video.type}')">
+                                                 <div class="play-button">▶</div>
+                                             </div>
+                                             ${video.duration ? `<span class="duration-badge">${video.duration}</span>` : ''}` 
+                                            : 
+                                            `<div class="video-player">
+                                                <video controls>
+                                                    <source src="${videoUrl}" type="${video.type}">
+                                                    Tarayıcınız video etiketini desteklemiyor.
+                                                </video>
+                                            </div>`
+                                        }
+                                    </div>
+                                    <p class="video-description">${video.description}</p>
+                                    <div class="button-group">
+                                        <button onclick="deleteVideo(${video.id})" class="nav-button">Sil</button>
+                                        <a href="index.html" class="nav-button">Ana Sayfaya Devam Et</a>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+            } catch (error) {
+                console.error('Video listesi yüklenirken hata:', error);
+                videoList.innerHTML = `
+                    <h3>Yüklenen Videolar</h3>
+                    <p style="text-align: center; color: #f44336; margin-top: 20px;">Videolar yüklenirken bir hata oluştu.</p>
+                `;
+            }
+        }
+
+        // Video oynatma fonksiyonu
+        function playVideo(videoUrl, videoType) {
+            // Modal oluştur
+            const modal = document.createElement('div');
+            modal.className = 'video-modal';
+            modal.innerHTML = `
+                <div class="video-modal-content">
+                    <span class="video-modal-close" onclick="closeVideoModal()">&times;</span>
+                    <video controls autoplay>
+                        <source src="${videoUrl}" type="${videoType}">
+                        Tarayıcınız video etiketini desteklemiyor.
+                    </video>
+                </div>
+            `;
+            
+            document.body.appendChild(modal);
+            
+            // Modal'ı kapatma fonksiyonu
+            window.closeVideoModal = function() {
+                document.body.removeChild(modal);
+            };
+            
+            // Modal dışına tıklayınca kapatma
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) {
+                    closeVideoModal();
+                }
+            });
+        }
+
+        // Video silme fonksiyonu
+        async function deleteVideo(videoId) {
+            try {
+                await deleteVideoFromDB(videoId);
+                await displayVideos();
+                alert('Video başarıyla silindi!');
+            } catch (error) {
+                console.error('Video silme hatası:', error);
+                alert('Video silinirken bir hata oluştu!');
+            }
+        }
+
+        // Sayfa yüklendiğinde videoları göster
+        window.addEventListener('DOMContentLoaded', async function() {
+            await initDB();
+            await displayVideos();
+            // Başlangıçta success mesajını gizle
+            document.getElementById('successMessage').style.display = 'none';
+        });
+
+        // Çıkış yapma fonksiyonu (header butonları için güvenli stub)
+        function logout() {
+            localStorage.removeItem('isAdmin');
+            window.location.href = 'index.html';
+        }
+
+        // Sayfa yüklendiğinde admin buton görünürlüklerini ayarla
+        document.addEventListener('DOMContentLoaded', function() {
+            const isAdmin = localStorage.getItem('isAdmin');
+            const loginButton = document.getElementById('loginButton');
+            const logoutButton = document.getElementById('logoutButton');
+            const uploadButton = document.getElementById('uploadButton');
+
+            if (isAdmin === 'true') {
+                loginButton.style.display = 'none';
+                logoutButton.style.display = 'inline-block';
+                uploadButton.style.display = 'inline-block';
+            } else {
+                loginButton.style.display = 'inline-block';
+                logoutButton.style.display = 'none';
+                uploadButton.style.display = 'none';
+            }
+        });
+    </script>
+</body>
+</html>
